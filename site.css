@@ -165,3 +165,4 @@ p{margin:0;text-wrap:pretty}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-width:600px){.hero .sun{top:auto;bottom:30%;right:-14%;width:64vw;opacity:.4}}
+@media(min-width:601px) and (max-width:900px){.hero .sun{top:40px;right:-10%;width:44vw;opacity:.32}}
