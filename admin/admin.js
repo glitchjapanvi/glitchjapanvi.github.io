@@ -181,17 +181,17 @@ async function postsView() {
 /* ========== 更新候補（自動収集） ========== */
 async function candidatesView() {
   const { data } = await db.from('candidates').select('*, sources(name)').eq('status', 'pending').order('created_at', { ascending: false });
-  main().innerHTML = `<h2>更新候補</h2><p class="lead">公開情報から自動で集め、日本語に要約したものです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。</p>
+  main().innerHTML = `<h2>更新候補</h2><p class="lead">ニュースから3時間ごとに自動で集めたものです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。要約がないものは「下書きとして取り込む」で本文を書いてから公開します。</p>
     <div class="bar"><button class="btn" id="run">今すぐ収集する</button></div>
     ${(data ?? []).map(c => `<div class="cand" data-id="${c.id}"><div class="meta"><span class="tag ${c.trust ?? ''}">${({ official: '公式', press: '報道', rumor: '未確定' })[c.trust] ?? '不明'}</span><span>${esc(c.genre ?? '分類なし')}</span><span>${esc(c.sources?.name ?? '')}</span><span>${esc(c.published_on ?? '')}</span>${c.important ? '<span class="tag review">重要</span>' : ''}</div>
       <h3>${esc(c.title_ja ?? c.original_title ?? '（要約できませんでした）')}</h3><p>${esc(c.summary_ja ?? '')}</p>
       ${c.related_guides?.length ? `<div class="meta">影響がありそうな攻略：${c.related_guides.map(esc).join('、')}</div>` : ''}
       <div class="meta"><a href="${esc(c.url.split('#v-')[0])}" target="_blank" rel="noopener noreferrer">出典を開く</a></div>
-      <div class="bar" style="margin:10px 0 0"><button class="btn m" data-ok="publish">承認して公開</button><button class="btn" data-ok="draft">下書きとして取り込む</button><button class="btn d" data-ok="reject">却下</button></div></div>`).join('') || '<p class="lead">確認待ちの候補はありません。</p>'}`;
+      <div class="bar" style="margin:10px 0 0">${c.summary_ja ? '<button class="btn m" data-ok="publish">承認して公開</button>' : ''}<button class="btn" data-ok="draft">下書きとして取り込む</button><button class="btn d" data-ok="reject">却下</button></div></div>`).join('') || '<p class="lead">確認待ちの候補はありません。</p>'}`;
   main().querySelector('#run').onclick = async () => {
     toast('収集を始めました');
-    const { data: r, error } = await db.functions.invoke('collect', { headers: { 'x-collect-secret': prompt('収集の合言葉（COLLECT_SECRET）') ?? '' } });
-    toast(error ? '収集に失敗：' + error.message : `新しい候補 ${r.added} 件`); candidatesView();
+    const { data: r, error } = await db.functions.invoke('collect');
+    toast(error ? (error.context?.status === 429 ? '少し前に収集したばかりです。25分ほどあけてください' : '収集に失敗：' + error.message) : `新しい候補 ${r.added} 件`); candidatesView();
   };
   main().querySelectorAll('.cand').forEach(el => el.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => {
     const c = data.find(x => x.id === el.dataset.id);
@@ -203,9 +203,9 @@ async function candidatesView() {
     const id = 'n-' + (c.published_on ?? now.slice(0, 10)) + '-' + c.id.slice(0, 6);
     const entry = {
       genre: c.genre ?? 'official', trust: c.trust ?? 'press', date: c.published_on ?? now.slice(0, 10), version: null,
-      title: c.title_ja ?? c.original_title ?? '', body: c.summary_ja ?? '',
+      title: c.title_ja ?? (c.original_title ?? '').replace(/（[^（）]+）$/, ''), body: c.summary_ja ?? '',
       impact: c.related_guides?.length ? `関係しそうな攻略：${c.related_guides.join('、')}（確認中）` : '',
-      sources: [[c.sources?.name ?? '出典', c.url.split('#v-')[0]]]
+      sources: [[(c.original_title ?? '').match(/（([^（）]+)）$/)?.[1] ?? c.sources?.name ?? '出典', c.url.split('#v-')[0]]]
     };
     const status = b.dataset.ok === 'publish' ? 'published' : 'draft';
     const { error } = await db.from('entries').insert({ kind: 'update', id, data: entry, status, sort: -Date.parse(entry.date) / 1e5 | 0, important: c.important });
