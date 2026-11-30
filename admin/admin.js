@@ -181,13 +181,26 @@ async function postsView() {
 /* ========== 更新候補（自動収集） ========== */
 async function candidatesView() {
   const { data } = await db.from('candidates').select('*, sources(name)').eq('status', 'pending').order('created_at', { ascending: false });
-  main().innerHTML = `<h2>更新候補</h2><p class="lead">ニュースから3時間ごとに自動で集めたものです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。要約がないものは「下書きとして取り込む」で本文を書いてから公開します。</p>
+  const { data: gRows } = await db.from('entries').select('id,data').eq('kind', 'guide').order('sort');
+  const guides = (gRows ?? []).filter(r => r.data.origin !== 'community');
+  const videos = (data ?? []).filter(c => c.genre === 'video'), news = (data ?? []).filter(c => c.genre !== 'video');
+  const vidKey = url => /\/shorts\//.test(url) ? 'youtube' : 'youtubeLong';
+  main().innerHTML = `<h2>更新候補</h2><p class="lead">1時間ごとに自動で集めたものです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。要約がないものは「下書きとして取り込む」で本文を書いてから公開します。</p>
     <div class="bar"><button class="btn" id="run">今すぐ収集する</button></div>
-    ${(data ?? []).map(c => `<div class="cand" data-id="${c.id}"><div class="meta"><span class="tag ${c.trust ?? ''}">${({ official: '公式', press: '報道', rumor: '未確定' })[c.trust] ?? '不明'}</span><span>${esc(c.genre ?? '分類なし')}</span><span>${esc(c.sources?.name ?? '')}</span><span>${esc(c.published_on ?? '')}</span>${c.important ? '<span class="tag review">重要</span>' : ''}</div>
+    ${videos.length ? `<h3 style="margin-top:18px">新しい動画（${videos.length}）</h3><p class="lead">YouTube に投稿した動画です。どの攻略の動画かを選んで「攻略に付ける」を押すと、アプリのその攻略に動画ボタンが出ます。AI が選んだ攻略があれば、最初から選ばれています。</p>` : ''}
+    ${videos.map(c => `<div class="cand vid" data-id="${c.id}"><div class="meta"><span class="tag official">${vidKey(c.url) === 'youtube' ? 'ショート' : '本編'}</span><span>${esc(c.published_on ?? '')}</span></div>
+      <h3>${esc(c.title_ja ?? c.original_title ?? '')}</h3><p>${esc(c.summary_ja ?? '')}</p>
+      <div class="meta"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">動画を開く</a></div>
+      <div class="bar" style="margin:10px 0 0"><select data-guide style="max-width:100%"><option value="">（攻略を選ぶ）</option>${guides.map(g => `<option value="${esc(g.id)}" ${c.related_guides?.[0] === g.id ? 'selected' : ''}>${esc(g.data.title)}${g.data.posts?.[vidKey(c.url)] ? '（付け替え）' : ''}</option>`).join('')}</select>
+      <button class="btn m" data-ok="attach">攻略に付ける</button><button class="btn d" data-ok="reject">却下</button></div>
+      ${c.related_guides?.length ? '' : '<div class="meta">当てはまる攻略が見つかりませんでした。新しい攻略なら、コンテンツから攻略を作ってから付けてください。</div>'}</div>`).join('')}
+    ${videos.length && news.length ? '<h3 style="margin-top:18px">ニュース</h3>' : ''}
+    ${news.map(c => `<div class="cand" data-id="${c.id}"><div class="meta"><span class="tag ${c.trust ?? ''}">${({ official: '公式', press: '報道', rumor: '未確定' })[c.trust] ?? '不明'}</span><span>${esc(c.genre ?? '分類なし')}</span><span>${esc(c.sources?.name ?? '')}</span><span>${esc(c.published_on ?? '')}</span>${c.important ? '<span class="tag review">重要</span>' : ''}</div>
       <h3>${esc(c.title_ja ?? c.original_title ?? '（要約できませんでした）')}</h3><p>${esc(c.summary_ja ?? '')}</p>
       ${c.related_guides?.length ? `<div class="meta">影響がありそうな攻略：${c.related_guides.map(esc).join('、')}</div>` : ''}
       <div class="meta"><a href="${esc(c.url.split('#v-')[0])}" target="_blank" rel="noopener noreferrer">出典を開く</a></div>
-      <div class="bar" style="margin:10px 0 0">${c.summary_ja ? '<button class="btn m" data-ok="publish">承認して公開</button>' : ''}<button class="btn" data-ok="draft">下書きとして取り込む</button><button class="btn d" data-ok="reject">却下</button></div></div>`).join('') || '<p class="lead">確認待ちの候補はありません。</p>'}`;
+      <div class="bar" style="margin:10px 0 0">${c.summary_ja ? '<button class="btn m" data-ok="publish">承認して公開</button>' : ''}<button class="btn" data-ok="draft">下書きとして取り込む</button><button class="btn d" data-ok="reject">却下</button></div></div>`).join('')}
+    ${(data ?? []).length ? '' : '<p class="lead">確認待ちの候補はありません。</p>'}`;
   main().querySelector('#run').onclick = async () => {
     toast('収集を始めました');
     const { data: r, error } = await db.functions.invoke('collect');
@@ -199,6 +212,16 @@ async function candidatesView() {
     if (b.dataset.ok === 'reject') {
       await db.from('candidates').update({ status: 'rejected', reviewed_at: now, reviewed_by: user.id }).eq('id', c.id);
       toast('却下しました'); return candidatesView();
+    }
+    if (b.dataset.ok === 'attach') {
+      const gid = el.querySelector('[data-guide]').value;
+      if (!gid) return toast('付ける攻略を選んでください');
+      const g = guides.find(x => x.id === gid);
+      const posts = { ...(g.data.posts ?? {}), [vidKey(c.url)]: c.url };
+      const { error } = await db.from('entries').update({ data: { ...g.data, posts } }).eq('kind', 'guide').eq('id', gid);
+      if (error) return toast('保存に失敗：' + error.message);
+      await db.from('candidates').update({ status: 'approved', entry_id: gid, reviewed_at: now, reviewed_by: user.id }).eq('id', c.id);
+      toast(`「${g.data.title}」に動画を付けました`); return candidatesView();
     }
     const id = 'n-' + (c.published_on ?? now.slice(0, 10)) + '-' + c.id.slice(0, 6);
     const entry = {
