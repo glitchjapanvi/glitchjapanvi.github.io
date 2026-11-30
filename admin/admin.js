@@ -183,9 +183,13 @@ async function candidatesView() {
   const { data } = await db.from('candidates').select('*, sources(name)').eq('status', 'pending').order('created_at', { ascending: false });
   const { data: gRows } = await db.from('entries').select('id,data').eq('kind', 'guide').order('sort');
   const guides = (gRows ?? []).filter(r => r.data.origin !== 'community');
-  const videos = (data ?? []).filter(c => c.genre === 'video'), news = (data ?? []).filter(c => c.genre !== 'video');
+  const videos = (data ?? []).filter(c => c.genre === 'video'), tips = (data ?? []).filter(c => c.genre === 'guide');
+  const news = (data ?? []).filter(c => c.genre !== 'video' && c.genre !== 'guide');
+  const outlet = c => (c.original_title ?? '').match(/（([^（）]+)）$/)?.[1] ?? c.sources?.name ?? '出典';
+  const SEC = { glitch: ['グリッチ', ['金策', '車', 'その他']], guide: ['攻略', ['武器', '車', 'ステータス', 'レアアイテム']], event: ['イベント', []] };
+  const shelfOpts = (sec, cur) => `<option value="">（分類なし）</option>` + (SEC[sec]?.[1] ?? []).map(x => `<option ${x === cur ? 'selected' : ''}>${x}</option>`).join('');
   const vidKey = url => /\/shorts\//.test(url) ? 'youtube' : 'youtubeLong';
-  main().innerHTML = `<h2>更新候補</h2><p class="lead">1時間ごとに自動で集めたものです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。要約がないものは「下書きとして取り込む」で本文を書いてから公開します。</p>
+  main().innerHTML = `<h2>更新候補</h2><p class="lead">1時間ごとに自動で集めた動画・攻略の記事・ニュースです。内容と出典を確認してから公開してください。ここにあるものは、承認するまで利用者には表示されません。要約がないものは「下書きとして取り込む」で本文を書いてから公開します。</p>
     <div class="bar"><button class="btn" id="run">今すぐ収集する</button></div>
     ${videos.length ? `<h3 style="margin-top:18px">新しい動画（${videos.length}）</h3><p class="lead">YouTube に投稿した動画です。どの攻略の動画かを選んで「攻略に付ける」を押すと、アプリのその攻略に動画ボタンが出ます。AI が選んだ攻略があれば、最初から選ばれています。</p>` : ''}
     ${videos.map(c => `<div class="cand vid" data-id="${c.id}"><div class="meta"><span class="tag official">${vidKey(c.url) === 'youtube' ? 'ショート' : '本編'}</span><span>${esc(c.published_on ?? '')}</span></div>
@@ -194,7 +198,23 @@ async function candidatesView() {
       <div class="bar" style="margin:10px 0 0"><select data-guide style="max-width:100%"><option value="">（攻略を選ぶ）</option>${guides.map(g => `<option value="${esc(g.id)}" ${c.related_guides?.[0] === g.id ? 'selected' : ''}>${esc(g.data.title)}${g.data.posts?.[vidKey(c.url)] ? '（付け替え）' : ''}</option>`).join('')}</select>
       <button class="btn m" data-ok="attach">攻略に付ける</button><button class="btn d" data-ok="reject">却下</button></div>
       ${c.related_guides?.length ? '' : '<div class="meta">当てはまる攻略が見つかりませんでした。新しい攻略なら、コンテンツから攻略を作ってから付けてください。</div>'}</div>`).join('')}
-    ${videos.length && news.length ? '<h3 style="margin-top:18px">ニュース</h3>' : ''}
+    ${tips.length ? `<h3 style="margin-top:18px">攻略の記事（${tips.length}）</h3><p class="lead">攻略サイトやニュースで見つかった、グリッチ・入手方法・場所などの記事です。出典を開いて内容を確かめ、手順を自分の言葉で書いてから公開してください（文章をそのまま写さないでください）。アプリでは「SNS・攻略サイトの情報（未確認）」として表示されます。</p>` : ''}
+    ${tips.map(c => `<div class="cand tip" data-id="${c.id}"><div class="meta"><span class="tag ${c.trust ?? ''}">攻略</span><span>${esc(outlet(c))}</span><span>${esc(c.published_on ?? '')}</span></div>
+      <h3>${esc(c.title_ja ?? c.original_title ?? '')}</h3><p>${esc(c.summary_ja ?? '')}</p>
+      ${c.related_guides?.length ? `<div class="meta">同じ内容の攻略がすでにあるかもしれません：${c.related_guides.map(id => esc(guides.find(g => g.id === id)?.data.title ?? id)).join('、')}</div>` : ''}
+      <div class="meta"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">出典を開く</a></div>
+      <details style="margin-top:8px"><summary>攻略として作る</summary>
+        <label>題名<input data-f="title" value="${esc(c.title_ja ?? (c.original_title ?? '').replace(/（[^（）]+）$/, ''))}" style="width:100%"></label>
+        <label>ひとことで（概要）<input data-f="summary" value="${esc(c.summary_ja ?? '')}" style="width:100%"></label>
+        <label>場所<input data-f="place" style="width:100%"></label>
+        <label>種類 <select data-f="section">${Object.entries(SEC).map(([k, [l]]) => `<option value="${k}" ${(c.extra?.section ?? 'guide') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>分類 <select data-f="shelf">${shelfOpts(c.extra?.section ?? 'guide', c.extra?.shelf)}</select></label>
+        <label>手順（1行に1つ）<textarea data-f="steps" rows="6" style="width:100%"></textarea></label>
+        <label>注意点（1行に1つ・任意）<textarea data-f="cautions" rows="2" style="width:100%"></textarea></label>
+        <div class="bar" style="margin:10px 0 0"><button class="btn m" data-ok="tip-publish">攻略として公開</button><button class="btn" data-ok="tip-draft">下書きに保存</button></div>
+      </details>
+      <div class="bar" style="margin:10px 0 0"><button class="btn d" data-ok="reject">却下</button></div></div>`).join('')}
+    ${(videos.length || tips.length) && news.length ? '<h3 style="margin-top:18px">ニュース・パッチ</h3>' : ''}
     ${news.map(c => `<div class="cand" data-id="${c.id}"><div class="meta"><span class="tag ${c.trust ?? ''}">${({ official: '公式', press: '報道', rumor: '未確定' })[c.trust] ?? '不明'}</span><span>${esc(c.genre ?? '分類なし')}</span><span>${esc(c.sources?.name ?? '')}</span><span>${esc(c.published_on ?? '')}</span>${c.important ? '<span class="tag review">重要</span>' : ''}</div>
       <h3>${esc(c.title_ja ?? c.original_title ?? '（要約できませんでした）')}</h3><p>${esc(c.summary_ja ?? '')}</p>
       ${c.related_guides?.length ? `<div class="meta">影響がありそうな攻略：${c.related_guides.map(esc).join('、')}</div>` : ''}
@@ -206,12 +226,34 @@ async function candidatesView() {
     const { data: r, error } = await db.functions.invoke('collect');
     toast(error ? (error.context?.status === 429 ? '少し前に収集したばかりです。25分ほどあけてください' : '収集に失敗：' + error.message) : `新しい候補 ${r.added} 件`); candidatesView();
   };
+  main().querySelectorAll('.cand.tip [data-f="section"]').forEach(sl => sl.onchange = () => { sl.closest('.cand').querySelector('[data-f="shelf"]').innerHTML = shelfOpts(sl.value); });
   main().querySelectorAll('.cand').forEach(el => el.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => {
     const c = data.find(x => x.id === el.dataset.id);
     const now = new Date().toISOString();
     if (b.dataset.ok === 'reject') {
       await db.from('candidates').update({ status: 'rejected', reviewed_at: now, reviewed_by: user.id }).eq('id', c.id);
       toast('却下しました'); return candidatesView();
+    }
+    if (b.dataset.ok === 'tip-publish' || b.dataset.ok === 'tip-draft') {
+      const f = k => el.querySelector(`[data-f="${k}"]`).value.trim();
+      const lines = k => f(k).split('\n').map(x => x.trim()).filter(Boolean);
+      if (!f('title') || !lines('steps').length) return toast('題名と手順を書いてください');
+      const status = b.dataset.ok === 'tip-publish' ? 'published' : 'draft';
+      if (status === 'published' && !confirm('利用者のアプリにすぐ表示されます。公開しますか？')) return;
+      const today = now.slice(0, 10), pid = 'c-' + today.replace(/-/g, '') + '-' + c.id.slice(0, 6), rid = pid + '-1';
+      const src = [[outlet(c), c.url]];
+      const route = { id: rid, origin: 'community', madeAt: now, title: f('title'), summary: f('summary'), route: [], requirements: ['特別な条件の記録なし'],
+        steps: lines('steps').map(t => ({ t })), rewards: [], cautions: lines('cautions'), media: [], sources: src,
+        evidence: [{ kind: 'unverified', statement: '実機での確認はこれから。', basis: 'document', start: null, end: null, file: null, reference: c.url, external: true }],
+        verification: { review: '実機での確認はこれから', reviewedOn: today, liveTest: null, game: null, version: null, compatibility: null, fixedIn: null, recheck: null } };
+      const pageData = { id: pid, title: f('title'), section: f('section'), shelves: f('shelf') ? [f('shelf')] : [], place: f('place'), cover: null, summary: f('summary'),
+        origin: 'community', added: today, methods: [{ id: rid, label: '手順' }] };
+      const { error } = await db.from('entries').insert([
+        { kind: 'guide', id: rid, data: route, status, sort: 9000 },
+        { kind: 'group', id: pid, data: pageData, status, sort: 9000 }]);
+      if (error) return toast('保存に失敗：' + error.message);
+      await db.from('candidates').update({ status: 'approved', entry_id: pid, reviewed_at: now, reviewed_by: user.id }).eq('id', c.id);
+      toast(status === 'published' ? '攻略を公開しました' : '下書きに保存しました（コンテンツ → 攻略ページ／攻略ルート で公開できます）'); return candidatesView();
     }
     if (b.dataset.ok === 'attach') {
       const gid = el.querySelector('[data-guide]').value;
